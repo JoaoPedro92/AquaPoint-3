@@ -2,9 +2,10 @@ import * as tf from '@tensorflow/tfjs'
 import sharp from 'sharp'
 import fs from 'node:fs/promises'
 
-// Abaixo deste valor a imagem é considerada bebedouro (classe 0 no treino)
-export const LIMIAR = Number(process.env.AI_THRESHOLD ?? 0.7)
-export const MODEL_VERSION = process.env.AI_MODEL_VERSION ?? 'v1'
+// A rede devolve prob = probabilidade de NÃO ser bebedouro (classe 0 = bebedouro no treino).
+// A imagem é aceite se prob <= LIMIAR (0.8)
+export const LIMIAR = Number(process.env.AI_THRESHOLD ?? 0.8)
+export const MODEL_VERSION = process.env.AI_MODEL_VERSION ?? 'v3-cnn'
 
 let model = null
 
@@ -14,13 +15,13 @@ export function isModelLoaded() {
 
 // Chamar uma vez no arranque do serviço.
 // O modelo completo (arquitetura + pesos) está em ./bebedouro/ no formato do TensorFlow.js:
-// model.json (camadas e configuração) e weights.bin (os 242 369 pesos treinados)
+// model.json (camadas e configuração) e weights.bin (os 242 369 pesos treinados do zero com o dataset)
 export async function loadModel() {
   const pasta = new URL('./bebedouro/', import.meta.url)
   const json = JSON.parse(await fs.readFile(new URL('model.json', pasta), 'utf8'))
   const pesos = await fs.readFile(new URL('weights.bin', pasta))
 
-  // O @tensorflow/tfjs puro não lê ficheiros com file://, por isso passamos o conteúdo já lido
+  
   model = await tf.loadLayersModel(tf.io.fromMemory({
     modelTopology: json.modelTopology,
     weightSpecs: json.weightsManifest[0].weights,
@@ -33,8 +34,10 @@ export async function loadModel() {
 export async function predictAquapoint(buffer) {
   if (!model) throw new Error('Modelo ainda não carregado')
 
-  // sharp só abre a imagem (tamanho original), sem redimensionar
+  // rotate() aplica a orientação EXIF das fotos de telemóvel; depois reduz para no máximo 512 px (igual ao treino)
   const { data, info } = await sharp(buffer)
+    .rotate()
+    .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
     .removeAlpha()
     .toColourspace('srgb')
     .raw()
